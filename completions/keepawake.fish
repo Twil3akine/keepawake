@@ -1,0 +1,5 @@
+complete -c keepawake -f -n "__fish_use_subcommand" -a open -d "Keep Mac awake (even with lid closed)"
+complete -c keepawake -f -n "__fish_use_subcommand" -a close -d "Allow sleep again"
+complete -c keepawake -f -n "__fish_use_subcommand" -a status -d "Show keepawake status"
+complete -c keepawake -f -n "__fish_use_subcommand" -a help -d "Show help"
+complete -c keepawake -s h -l help -d "Show help"

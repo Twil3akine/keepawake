@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir="${KEEPAWAKE_STATE_DIR:-$HOME/Library/Caches/keepawake}"
+watcher_bin="${KEEPAWAKE_WATCH_BIN:-$(cd "$(dirname "$0")/.." && pwd)/libexec/keepawake-watch}"
+
+mkdir -p "$state_dir"
+exec 8>"$state_dir/worker.lock"
+/usr/bin/lockf -t 10 8
+
+caffeinate_pid=""
+watcher_pid=""
+watcher_ready="$state_dir/watcher.ready"
+
+cleanup() {
+  trap - EXIT HUP INT TERM
+  if [[ -n "$watcher_pid" ]]; then
+    kill "$watcher_pid" 2>/dev/null || true
+    wait "$watcher_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$caffeinate_pid" ]]; then
+    kill "$caffeinate_pid" 2>/dev/null || true
+    wait "$caffeinate_pid" 2>/dev/null || true
+  fi
+  /usr/bin/sudo -n /usr/bin/pmset -a lowpowermode 0 2>/dev/null || true
+  /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0
+  /bin/rm -f "$state_dir/ready"
+  /bin/rm -f "$watcher_ready"
+}
+
+trap cleanup EXIT
+trap 'exit 0' HUP INT TERM
+
+/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 1
+/usr/bin/caffeinate -is -w "$$" &
+caffeinate_pid=$!
+
+/bin/rm -f "$watcher_ready"
+"$watcher_bin" "$$" "$watcher_ready" &
+watcher_pid=$!
+
+for ((attempt = 0; attempt < 100; attempt++)); do
+  if [[ -f "$watcher_ready" ]]; then
+    break
+  fi
+  if ! kill -0 "$watcher_pid" 2>/dev/null; then
+    echo "Could not start lid and Wi-Fi monitoring." >&2
+    exit 1
+  fi
+  /bin/sleep 0.1
+done
+
+if [[ ! -f "$watcher_ready" ]]; then
+  echo "Timed out starting lid and Wi-Fi monitoring." >&2
+  exit 1
+fi
+
+/usr/bin/touch "$state_dir/ready"
+wait "$caffeinate_pid"
