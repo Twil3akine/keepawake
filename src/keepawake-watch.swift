@@ -3,7 +3,7 @@ import Foundation
 import IOKit
 
 final class Watcher: NSObject, CWEventDelegate {
-    private let workerPID: pid_t
+    private let statePath: String
     private let wifiClient = CWWiFiClient.shared()
     private var rootDomain: io_service_t = 0
     private var notificationPort: IONotificationPortRef?
@@ -11,8 +11,8 @@ final class Watcher: NSObject, CWEventDelegate {
     private var wasLidClosed = false
     private var enabledLowPowerMode = false
 
-    init(workerPID: pid_t) {
-        self.workerPID = workerPID
+    init(statePath: String) {
+        self.statePath = statePath
         super.init()
     }
 
@@ -25,9 +25,7 @@ final class Watcher: NSObject, CWEventDelegate {
 
         guard let initialState = lidClosed() else { throw WatcherError.lidStateUnavailable }
         wasLidClosed = initialState
-        if initialState {
-            enterLidClosedPowerSave()
-        }
+        updatePowerState(lidClosed: initialState)
 
         guard let port = IONotificationPortCreate(kIOMainPortDefault) else {
             throw WatcherError.notificationUnavailable
@@ -50,6 +48,7 @@ final class Watcher: NSObject, CWEventDelegate {
 
         wifiClient.delegate = self
         try wifiClient.startMonitoringEvent(with: .powerDidChange)
+        try wifiClient.startMonitoringEvent(with: .ssidDidChange)
     }
 
     func stop() {
@@ -60,23 +59,33 @@ final class Watcher: NSObject, CWEventDelegate {
     }
 
     func powerStateDidChangeForWiFiInterface(withName interfaceName: String) {
-        // Wi-Fi events alone do not trigger an automatic stop. The rule is
-        // evaluated only on the open-to-closed lid transition.
+        updatePowerState(lidClosed: wasLidClosed)
+    }
+
+    func ssidDidChangeForWiFiInterface(withName interfaceName: String) {
+        updatePowerState(lidClosed: wasLidClosed)
     }
 
     private func lidStateChanged(_ service: io_service_t) {
         guard let isClosed = readLidClosed(service) else { return }
         defer { wasLidClosed = isClosed }
 
-        if !wasLidClosed && isClosed {
-            if wifiClient.interface()?.ssid() == nil {
-                print("Wi-Fi is not connected and the lid was closed; stopping keepawake.")
-                _ = kill(workerPID, SIGTERM)
-                return
-            }
+        updatePowerState(lidClosed: isClosed)
+    }
+
+    private func updatePowerState(lidClosed: Bool) {
+        let wifiConnected = wifiClient.interface()?.ssid() != nil
+        let shouldPreventSleep = wifiConnected
+        _ = runCommand("/usr/bin/sudo", arguments: ["-n", "/usr/bin/pmset", "-a", "disablesleep", shouldPreventSleep ? "1" : "0"])
+        if shouldPreventSleep && lidClosed {
             enterLidClosedPowerSave()
-        } else if wasLidClosed && !isClosed {
+        } else {
             exitLidClosedPowerSave()
+        }
+        do {
+            try (shouldPreventSleep ? "prevent" : "allow").write(toFile: statePath, atomically: true, encoding: .utf8)
+        } catch {
+            fputs("Could not write sleep state: \(error)\n", stderr)
         }
     }
 
@@ -158,16 +167,15 @@ private enum WatcherError: Error {
     case notificationUnavailable
 }
 
-guard CommandLine.arguments.count == 3,
-      let workerPID = pid_t(CommandLine.arguments[1]) else {
-    fputs("Usage: keepawake-watch <worker-pid> <ready-file>\n", stderr)
+guard CommandLine.arguments.count == 3 else {
+    fputs("Usage: keepawake-watch <ready-file> <state-file>\n", stderr)
     exit(64)
 }
 
-let watcher = Watcher(workerPID: workerPID)
+let watcher = Watcher(statePath: CommandLine.arguments[2])
 do {
     try watcher.start()
-    guard FileManager.default.createFile(atPath: CommandLine.arguments[2], contents: Data()) else {
+    guard FileManager.default.createFile(atPath: CommandLine.arguments[1], contents: Data()) else {
         throw WatcherError.notificationUnavailable
     }
     dispatchMain()

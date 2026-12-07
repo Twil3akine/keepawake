@@ -5,8 +5,7 @@ usage() {
   echo "Usage: keepawake {open|close|status}"
   echo "  open    Keep this Mac awake in the background, including with the lid closed."
   echo "  close   Stop keepawake and allow sleep again."
-  echo "  status  Show whether keepawake is running."
-  echo "          Stops automatically if Wi-Fi is off when the lid is closed."
+  echo "  status  Show service and Wi-Fi sleep state."
 }
 
 if [[ $# -eq 0 ]]; then
@@ -20,13 +19,16 @@ fi
 
 case "$1" in
   -h|--help|help) usage; exit 0 ;;
-  open|close|status) ;;
+  open|close|status|run) ;;
   *) usage >&2; exit 1 ;;
 esac
 
 label="local.keepawake"
 state_dir="${KEEPAWAKE_STATE_DIR:-$HOME/Library/Caches/keepawake}"
 worker_bin="${KEEPAWAKE_WORKER_BIN:-$(cd "$(dirname "$0")" && pwd)/keepawake-worker}"
+if [[ "$1" == run ]]; then
+  exec "$worker_bin"
+fi
 plist_path="$state_dir/${label}.plist"
 service="gui/$UID/$label"
 
@@ -50,9 +52,9 @@ write_plist() {
     <string>${worker_bin}</string>
   </array>
   <key>RunAtLoad</key>
-  <false/>
+  <true/>
   <key>KeepAlive</key>
-  <false/>
+  <true/>
   <key>StandardOutPath</key>
   <string>${state_dir}/worker.log</string>
   <key>StandardErrorPath</key>
@@ -77,6 +79,7 @@ stop_worker() {
   /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0
   /bin/rm -f "$state_dir/ready"
   /bin/rm -f "$state_dir/watcher.ready"
+  /bin/rm -f "$state_dir/sleep-state"
 }
 
 case "$1" in
@@ -108,7 +111,11 @@ case "$1" in
     ;;
   status)
     if running; then
-      echo "keepawake is running. Sleep is disabled."
+      if [[ -f "$state_dir/sleep-state" ]] && [[ "$(/bin/cat "$state_dir/sleep-state")" == prevent ]]; then
+        echo "keepawake is running. Sleep is disabled (Wi-Fi connected)."
+      else
+        echo "keepawake is running. Sleep is allowed (Wi-Fi disconnected)."
+      fi
     else
       echo "keepawake is stopped."
     fi

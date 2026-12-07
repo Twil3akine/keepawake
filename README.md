@@ -2,8 +2,8 @@
 
 # keepawake
 
-**Keep your MacBook awake with the lid closed — safely and efficiently.**  
-*A lightweight macOS CLI + Swift IOKit/CoreWLAN watcher with automatic Low Power Mode and Wi-Fi safety shutoff.*
+**Keep your MacBook available while Wi-Fi is connected.**
+*A lightweight macOS CLI + Swift IOKit/CoreWLAN watcher with automatic sleep and Low Power Mode control.*
 
 [![Platforms](https://img.shields.io/badge/Platform-macOS-111111?style=flat-square&logo=apple&logoColor=white)](#installation)
 [![Swift](https://img.shields.io/badge/Watcher-Swift%20%2B%20IOKit-F05138?style=flat-square&logo=swift&logoColor=white)](src/keepawake-watch.swift)
@@ -21,9 +21,10 @@ Keeping a MacBook awake in clamshell mode with `pmset disablesleep 1` or `caffei
 
 **keepawake** wraps `launchd`, `caffeinate -is`, and a tiny native Swift watcher (`CoreWLAN` + `IOKit`) to handle clamshell mode cleanly:
 
-- **Lid closed + Wi-Fi connected**: Keeps background tasks alive (SSH, builds, [Kagamina](https://github.com/Twil3akine/Kagamina), etc.), immediately sleeps the display (`pmset displaysleepnow`), and switches macOS into **Low Power Mode**.
-- **Lid reopened**: Automatically restores Low Power Mode to its previous state.
-- **Lid closed + Wi-Fi off**: Automatically stops `keepawake` and re-enables sleep so your MacBook never cooks in your backpack.
+- **Wi-Fi connected**: Disables system sleep and holds `caffeinate` assertions. With the lid closed, the display sleeps and Low Power Mode turns on.
+- **Wi-Fi disconnected**: Allows system sleep and releases `caffeinate` assertions while the watcher keeps running.
+- **Lid reopened or Wi-Fi disconnected**: Restores Low Power Mode when `keepawake` enabled it.
+- **Always on**: The launchd agent starts at login and restarts if the worker exits. `keepawake close` unloads it until it is started again or the next login.
 - **Crash-safe**: Managed via `launchctl` + `lockf` locks with guaranteed `pmset` cleanup on exit.
 
 ---
@@ -32,8 +33,8 @@ Keeping a MacBook awake in clamshell mode with `pmset disablesleep 1` or `caffei
 
 ```bash
 keepawake open    # Keep Mac awake in the background (even with the lid closed)
-keepawake status  # Show whether keepawake is running
-keepawake close   # Stop keepawake and allow sleep again
+keepawake status  # Show whether the service is running and sleep is allowed
+keepawake close   # Stop the service and allow sleep again
 ```
 
 ---
